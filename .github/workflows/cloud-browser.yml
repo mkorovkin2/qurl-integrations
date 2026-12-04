@@ -1,0 +1,52 @@
+name: Verify cloud browser against publisher laptop
+on:
+  pull_request:
+    types: [opened]
+permissions:
+  contents: read
+jobs:
+  browser:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install client and prepare a fresh reviewer identity
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/layervai/qurl-integrations/835c9ac435dfe9249679f01f33c28dec68174356/scripts/install.sh -o "$RUNNER_TEMP/install"
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/state" "$HOME/.config"
+          chmod go-w "$HOME/.local" "$HOME/.local/bin" "$HOME/.local/state" "$HOME/.config"
+          INSTALL_DIR="$HOME/.local/bin" VERSION=4.8.0 sh "$RUNNER_TEMP/install"
+          "$HOME/.local/bin/qurl" whoami -o json | jq -er .device_public_key_b64 > "$RUNNER_TEMP/reviewer.pub"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: public-reviewer-key
+          path: ${{ runner.temp }}/reviewer.pub
+          retention-days: 1
+      - name: Redeem a private link in hosted Chrome and reach the second page
+        working-directory: docs/cloud-browser-demo
+        env:
+          FIXTURE_CRID: aev2p6jahb4ihihflgz5q3sursdpx2kgqimcbnktavzvhnkuqzypv777furq
+          BROWSER_CDP_URL: http://127.0.0.1:9222
+        run: |
+          set -euo pipefail
+          npm ci
+          google-chrome --version
+          google-chrome --headless --disable-dev-shm-usage --no-first-run --remote-debugging-port=9222 --user-data-dir="$RUNNER_TEMP/chrome" about:blank > "$RUNNER_TEMP/chrome.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:9222/json/version -o /dev/null
+          umask 077
+          for _ in {1..90}; do
+            if qurl share "$FIXTURE_CRID" --ttl 5m --session-duration 5m --quiet > "$RUNNER_TEMP/link" 2>"$RUNNER_TEMP/share-error"; then
+              npm run --silent review < "$RUNNER_TEMP/link"
+              rm -f "$RUNNER_TEMP/link"
+              exit 0
+            fi
+            sleep 4
+          done
+          echo 'The publisher did not authorize the hosted reviewer in time.'
+          exit 1
