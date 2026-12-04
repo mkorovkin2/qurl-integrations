@@ -1,12 +1,12 @@
 name: Verify cloud browser against publisher laptop
 on:
-  pull_request:
-    types: [opened]
+  push:
+    branches: ['qa/integrations-head-20261204003318']
+    paths: ['.github/workflows/cloud-browser.yml']
 permissions:
   contents: read
 jobs:
   browser:
-    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
